@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Slither Clone - ERA DIGITAL</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0f172a; /* Slate 900 */
+            font-family: 'Inter', sans-serif;
+            touch-action: none; /* Previene recargas al deslizar en móvil */
+        }
+        canvas {
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+        /* Botones con estilo Neón */
+        .neon-btn {
+            background: linear-gradient(45deg, #3b82f6, #8b5cf6);
+            box-shadow: 0 0 15px rgba(139, 92, 246, 0.5);
+            transition: all 0.2s ease-in-out;
+        }
+        .neon-btn:hover {
+            box-shadow: 0 0 25px rgba(139, 92, 246, 0.8);
+            transform: scale(1.05);
+        }
+        .text-glow {
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer" class="flex flex-col justify-between p-4 sm:p-6">
+        <!-- Puntuación y Ranking -->
+        <div class="flex justify-between items-start">
+            <div class="bg-slate-800/80 rounded-xl p-4 backdrop-blur-sm border border-slate-700 text-white shadow-lg">
+                <h2 class="text-sm text-slate-400 font-bold uppercase tracking-wider mb-1">Tu Longitud</h2>
+                <div id="scoreDisplay" class="text-3xl font-black text-blue-400 text-glow">10</div>
+            </div>
+            
+            <!-- Minimapa o Leaderboard (Opcional, en este caso Leaderboard simplificado) -->
+            <div class="bg-slate-800/80 rounded-xl p-4 backdrop-blur-sm border border-slate-700 text-white shadow-lg min-w-[150px] hidden sm:block">
+                <h2 class="text-sm text-slate-400 font-bold uppercase tracking-wider mb-2">Top Serpientes</h2>
+                <ul id="leaderboard" class="space-y-1 text-sm font-medium">
+                    <!-- Se llena con JS -->
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pantalla de Inicio / Game Over -->
+    <div id="startScreen" class="absolute inset-0 bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center z-50 pointer-events-auto">
+        <div class="bg-slate-800 border border-slate-700 p-8 rounded-2xl shadow-2xl max-w-md w-full text-center transform transition-all">
+            <h1 class="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500 mb-2 drop-shadow-lg">Slither Clone</h1>
+            <p class="text-slate-400 mb-8 font-medium">Come para crecer. Evita chocar tu cabeza contra otras serpientes.</p>
+            
+            <div id="finalScoreContainer" class="hidden mb-6">
+                <p class="text-slate-300">Longitud Final:</p>
+                <p id="finalScore" class="text-4xl font-bold text-white text-glow">0</p>
+            </div>
+
+            <button id="startBtn" class="neon-btn w-full py-4 rounded-xl text-white font-bold text-lg uppercase tracking-widest cursor-pointer">
+                Jugar Ahora
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false }); // Optimización
+        
+        // UI Elements
+        const startScreen = document.getElementById('startScreen');
+        const startBtn = document.getElementById('startBtn');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const finalScoreContainer = document.getElementById('finalScoreContainer');
+        const finalScore = document.getElementById('finalScore');
+        const leaderboardUI = document.getElementById('leaderboard');
+
+        // Configuración del Mundo
+        const WORLD_SIZE = 4000;
+        let gameLoopId;
+        let isPlaying = false;
+        
+        // Variables de interacción
+        let mouseX = window.innerWidth / 2;
+        let mouseY = window.innerHeight / 2;
+        
+        let camera = { x: 0, y: 0, zoom: 1 };
+        
+        // Colecciones del juego
+        let player;
+        let enemies = [];
+        let foods = [];
+        let particles = [];
+
+        // Colores vibrantes para las serpientes
+        const colors = [
+            '#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', 
+            '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#d946ef', '#f43f5e'
+        ];
+
+        // Ajustar tamaño del canvas
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Controles de PC (Ratón)
+        window.addEventListener('mousemove', (e) => {
+            mouseX = e.clientX;
+            mouseY = e.clientY;
+        });
+
+        // Controles Táctiles (Móviles)
+        window.addEventListener('touchmove', (e) => {
+            if(e.touches.length > 0) {
+                mouseX = e.touches[0].clientX;
+                mouseY = e.touches[0].clientY;
+            }
+        }, {passive: false}); // passive: false ayuda a prevenir scroll no deseado
+
+        window.addEventListener('touchstart', (e) => {
+            if(e.touches.length > 0) {
+                mouseX = e.touches[0].clientX;
+                mouseY = e.touches[0].clientY;
+            }
+        }, {passive: false});
+
+        class Food {
+            constructor(x, y, radius, color, value) {
+                this.x = x;
+                this.y = y;
+                this.radius = radius;
+                this.baseRadius = radius;
+                this.color = color;
+                this.value = value;
+                this.phase = Math.random() * Math.PI * 2; // Para el efecto de pulsación
+            }
+
+            update(time) {
+                // Efecto de latido / respiración
+                this.radius = this.baseRadius + Math.sin(time * 0.005 + this.phase) * (this.baseRadius * 0.2);
+            }
+
+            draw(ctx) {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset para no afectar otros dibujos
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 5 + 2;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.life = 1.0; // 1.0 a 0.0
+                this.decay = Math.random() * 0.02 + 0.01;
+                this.radius = Math.random() * 4 + 2;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.95; // Fricción
+                this.vy *= 0.95;
+                this.life -= this.decay;
+            }
+
+            draw(ctx) {
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        class Snake {
+            constructor(x, y, color, isPlayer = false) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.isPlayer = isPlayer;
+                
+                // Movimiento
+                this.speed = 4;
+                this.angle = Math.random() * Math.PI * 2;
+                this.targetAngle = this.angle;
+                this.turnSpeed = 0.15;
+                
+                // Cuerpo
+                this.radius = 15;
+                this.baseRadius = 15;
+                this.history = []; // Guarda posiciones pasadas {x,y}
+                this.targetLength = 20; // Longitud inicial
+                this.currentLength = 20;
+                this.spacing = 4; // Espacio entre segmentos en el historial
+                
+                // Inicializar historial
+                for(let i=0; i<this.targetLength * this.spacing; i++) {
+                    this.history.push({x: this.x, y: this.y});
+                }
+                
+                // Nombre e IA
+                this.name = isPlayer ? "Tú" : `Bot ${Math.floor(Math.random()*1000)}`;
+                this.aiChangeTimer = 0;
+                this.dead = false;
+            }
+
+            update(targetX, targetY) {
+                if (this.dead) return;
+
+                // 1. Determinar Ángulo Objetivo
+                if (this.isPlayer) {
+                    // El jugador sigue el ratón
+                    this.targetAngle = Math.atan2(targetY - this.y, targetX - this.x);
+                } else {
+                    // Lógica simple de IA
+                    this.updateAI();
+                }
+
+                // 2. Girar suavemente hacia el ángulo objetivo
+                // Lógica de interpolación de ángulos (para evitar giros completos al pasar de -PI a PI)
+                let delta = this.targetAngle - this.angle;
+                // Normalizar entre -PI y PI
+                delta = Math.atan2(Math.sin(delta), Math.cos(delta)); 
+                this.angle += delta * this.turnSpeed;
+
+                // 3. Mover la cabeza
+                this.x += Math.cos(this.angle) * this.speed;
+                this.y += Math.sin(this.angle) * this.speed;
+
+                // 4. Límites del mundo (Rebotar / Evitar salir)
+                if (this.x < 0) { this.x = 0; this.angle = Math.PI - this.angle; }
+                if (this.x > WORLD_SIZE) { this.x = WORLD_SIZE; this.angle = Math.PI - this.angle; }
+                if (this.y < 0) { this.y = 0; this.angle = -this.angle; }
+                if (this.y > WORLD_SIZE) { this.y = WORLD_SIZE; this.angle = -this.angle; }
+
+                // 5. Actualizar Cuerpo (Historial)
+                this.history.unshift({x: this.x, y: this.y});
+                
+                // Crecer si la longitud objetivo es mayor
+                if (this.currentLength < this.targetLength) {
+                    this.currentLength += 0.2; // Velocidad de crecimiento
+                }
+
+                // Calcular cuántos puntos del historial necesitamos mantener
+                const requiredHistoryLength = Math.floor(this.currentLength * this.spacing);
+                while (this.history.length > requiredHistoryLength) {
+                    this.history.pop();
+                }
+
+                // Ajustar el grosor basado en la longitud
+                this.radius = this.baseRadius + (this.currentLength / 50);
+            }
+
+            updateAI() {
+                this.aiChangeTimer--;
+                if (this.aiChangeTimer <= 0) {
+                    // Cambiar objetivo aleatoriamente cada 1-3 segundos
+                    this.aiChangeTimer = 60 + Math.random() * 120;
+                    
+                    // Buscar comida cercana (simplificado: busca la primera en un radio)
+                    let foundFood = false;
+                    for (let i = 0; i < foods.length; i++) {
+                        let f = foods[i];
+                        let dx = f.x - this.x;
+                        let dy = f.y - this.y;
+                        let distSq = dx*dx + dy*dy;
+                        if (distSq < 40000) { // 200px de radio aprox
+                            this.targetAngle = Math.atan2(dy, dx);
+                            foundFood = true;
+                            break;
+                        }
+                    }
+
+                    // Si no hay comida, deambular al azar
+                    if (!foundFood) {
+                        this.targetAngle = this.angle + (Math.random() - 0.5) * Math.PI;
+                    }
+                }
+
+                // Evitar bordes intensamente
+                const margin = 200;
+                if (this.x < margin) this.targetAngle = 0; // Apuntar a la derecha
+                if (this.x > WORLD_SIZE - margin) this.targetAngle = Math.PI; // Izquierda
+                if (this.y < margin) this.targetAngle = Math.PI / 2; // Abajo
+                if (this.y > WORLD_SIZE - margin) this.targetAngle = -Math.PI / 2; // Arriba
+            }
+
+            draw(ctx) {
+                if (this.dead) return;
+
+                // Dibujar de atrás hacia adelante (la cabeza se dibuja al final)
+                // Usamos z-index visual: cola abajo, cabeza arriba
+                
+                // Dibujar bordes del cuerpo (simulado dibujando círculos ligeramente más grandes y oscuros)
+                for (let i = this.history.length - 1; i >= 0; i -= this.spacing) {
+                    let point = this.history[i];
+                    if (!point) continue;
+                    
+                    // Efecto de atenuación al final de la cola
+                    let currentRadius = this.radius;
+                    if (i > this.history.length - 20) {
+                        currentRadius = this.radius * (1 - (i - (this.history.length - 20)) / 20);
+                        if(currentRadius < 1) currentRadius = 1;
+                    }
+
+                    // Sombra / Borde
+                    ctx.beginPath();
+                    ctx.arc(point.x, point.y, currentRadius + 2, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                    ctx.fill();
+
+                    // Relleno
+                    ctx.beginPath();
+                    ctx.arc(point.x, point.y, currentRadius, 0, Math.PI * 2);
+                    ctx.fillStyle = this.color;
+                    ctx.fill();
+                }
+
+                // Dibujar Cabeza
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius + 1, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                // Efecto de brillo en la cabeza
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                // Ojos
+                ctx.fillStyle = '#ffffff';
+                const eyeOffsetDist = this.radius * 0.5;
+                const eyeAngleOffset = 0.5; // radianes
+
+                // Ojo Izquierdo
+                const lEyeX = this.x + Math.cos(this.angle - eyeAngleOffset) * eyeOffsetDist;
+                const lEyeY = this.y + Math.sin(this.angle - eyeAngleOffset) * eyeOffsetDist;
+                ctx.beginPath(); ctx.arc(lEyeX, lEyeY, this.radius * 0.3, 0, Math.PI*2); ctx.fill();
+
+                // Ojo Derecho
+                const rEyeX = this.x + Math.cos(this.angle + eyeAngleOffset) * eyeOffsetDist;
+                const rEyeY = this.y + Math.sin(this.angle + eyeAngleOffset) * eyeOffsetDist;
+                ctx.beginPath(); ctx.arc(rEyeX, rEyeY, this.radius * 0.3, 0, Math.PI*2); ctx.fill();
+                
+                // Pupilas
+                ctx.fillStyle = '#000000';
+                const pupilOffset = this.radius * 0.1;
+                const plX = lEyeX + Math.cos(this.angle) * pupilOffset;
+                const plY = lEyeY + Math.sin(this.angle) * pupilOffset;
+                ctx.beginPath(); ctx.arc(plX, plY, this.radius * 0.15, 0, Math.PI*2); ctx.fill();
+
+                const prX = rEyeX + Math.cos(this.angle) * pupilOffset;
+                const prY = rEyeY + Math.sin(this.angle) * pupilOffset;
+                ctx.beginPath(); ctx.arc(prX, prY, this.radius * 0.15, 0, Math.PI*2); ctx.fill();
+                
+                // Nombre encima de la cabeza (solo IA u opcional)
+                if (!this.isPlayer) {
+                    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                    ctx.font = '12px Inter, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(this.name, this.x, this.y - this.radius - 10);
+                }
+            }
+
+            die() {
+                this.dead = true;
+                // Crear explosión de partículas
+                for(let i=0; i<20; i++) {
+                    particles.push(new Particle(this.x, this.y, this.color));
+                }
+                
+                // Convertir cuerpo en mucha comida
+                for (let i = 0; i < this.history.length; i += this.spacing * 2) { // Dejar caer comida cada varios segmentos
+                    if (this.history[i]) {
+                        // El tamaño de la comida depende del tamaño de la serpiente
+                        let foodVal = Math.floor(Math.random() * 3) + 2; 
+                        let foodColor = colors[Math.floor(Math.random() * colors.length)];
+                        foods.push(new Food(
+                            this.history[i].x + (Math.random() * 10 - 5),
+                            this.history[i].y + (Math.random() * 10 - 5),
+                            foodVal * 3, // radio
+                            foodColor,
+                            foodVal // valor de crecimiento
+                        ));
+                    }
+                }
+            }
+        }
+
+        function checkCollisions() {
+            // 1. Serpiente vs Comida
+            let allSnakes = [player, ...enemies];
+            
+            for (let s of allSnakes) {
+                if (s.dead) continue;
+                for (let i = foods.length - 1; i >= 0; i--) {
+                    let f = foods[i];
+                    let dx = s.x - f.x;
+                    let dy = s.y - f.y;
+                    let dist = Math.sqrt(dx*dx + dy*dy);
+                    
+                    if (dist < s.radius + f.radius) {
+                        // Comer!
+                        s.targetLength += f.value;
+                        foods.splice(i, 1); // Eliminar comida
+                        
+                        if (s.isPlayer) {
+                            // Efecto de sonido omitido por restricciones, pero aquí iría
+                            scoreDisplay.textContent = Math.floor(s.targetLength);
+                        }
+                    }
+                }
+            }
+
+            // 2. Serpiente vs Serpiente (Cabeza de 's1' choca con Cuerpo de 's2')
+            for (let i = 0; i < allSnakes.length; i++) {
+                let s1 = allSnakes[i];
+                if (s1.dead) continue;
+
+                for (let j = 0; j < allSnakes.length; j++) {
+                    if (i === j) continue; // No chocar consigo mismo (Slither permite superposición propia)
+                    
+                    let s2 = allSnakes[j];
+                    if (s2.dead) continue;
+
+                    // Revisar si la cabeza de s1 toca algún segmento del cuerpo de s2
+                    // Optimización: Solo revisar segmentos si las cajas delimitadoras de las serpientes estuvieran cerca, 
+                    // o revisar cada 'n' segmentos.
+                    let collisionDistance = s1.radius + s2.radius * 0.8; // ligeramente indulgente
+                    
+                    for (let k = 0; k < s2.history.length; k += s2.spacing) {
+                        let segment = s2.history[k];
+                        if (!segment) continue;
+
+                        let dx = s1.x - segment.x;
+                        let dy = s1.y - segment.y;
+                        if (dx*dx + dy*dy < collisionDistance * collisionDistance) {
+                            // s1 choca contra el cuerpo de s2
+                            s1.die();
+                            if (s1.isPlayer) {
+                                gameOver();
+                            } else {
+                                // Si muere un enemigo, programar su regeneración
+                                setTimeout(() => spawnEnemy(), 3000);
+                            }
+                            break; // S1 ya está muerta, salir del bucle de segmentos
+                        }
+                    }
+                }
+            }
+        }
+
+        function spawnFood(count = 1) {
+            for(let i=0; i<count; i++) {
+                let x = Math.random() * WORLD_SIZE;
+                let y = Math.random() * WORLD_SIZE;
+                let color = colors[Math.floor(Math.random() * colors.length)];
+                let radius = Math.random() * 4 + 3; // 3 a 7
+                let value = 1; // Valor base
+                
+                // Ocasionalmente comida grande
+                if (Math.random() < 0.1) {
+                    radius *= 2;
+                    value = 3;
+                }
+                
+                foods.push(new Food(x, y, radius, color, value));
+            }
+        }
+
+        function spawnEnemy() {
+            let x = Math.random() * WORLD_SIZE;
+            let y = Math.random() * WORLD_SIZE;
+            let color = colors[Math.floor(Math.random() * colors.length)];
+            let bot = new Snake(x, y, color, false);
+            // Darle tamaño aleatorio a los bots
+            bot.targetLength = 20 + Math.random() * 100;
+            bot.currentLength = bot.targetLength; // Que nazcan ya grandes
+            enemies.push(bot);
+        }
+
+        function updateLeaderboard() {
+            let allSnakes = [player, ...enemies].filter(s => !s.dead);
+            // Ordenar por longitud descendente
+            allSnakes.sort((a, b) => b.targetLength - a.targetLength);
+            
+            leaderboardUI.innerHTML = '';
+            for(let i=0; i < Math.min(5, allSnakes.length); i++) {
+                let s = allSnakes[i];
+                let li = document.createElement('li');
+                li.className = `flex justify-between ${s.isPlayer ? 'text-blue-400 font-bold' : 'text-slate-300'}`;
+                li.innerHTML = `<span>${i+1}. ${s.name}</span> <span>${Math.floor(s.targetLength)}</span>`;
+                leaderboardUI.appendChild(li);
+            }
+        }
+
+        function updateCamera() {
+            if (player && !player.dead) {
+                // Suavizar el movimiento de cámara
+                let targetCamX = player.x - canvas.width / 2;
+                let targetCamY = player.y - canvas.height / 2;
+                camera.x += (targetCamX - camera.x) * 0.1;
+                camera.y += (targetCamY - camera.y) * 0.1;
+
+                // Zoom out basado en tamaño
+                let targetZoom = 1.0 - (player.currentLength / 500); // Se aleja mientras crece
+                if (targetZoom < 0.4) targetZoom = 0.4; // Zoom máximo
+                camera.zoom += (targetZoom - camera.zoom) * 0.01;
+            }
+        }
+
+        function drawBackground() {
+            ctx.fillStyle = '#0f172a'; // Slate 900
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Dibujar cuadrícula que se mueve con la cámara
+            ctx.save();
+            // Aplicar Zoom al centro de la pantalla
+            ctx.translate(canvas.width/2, canvas.height/2);
+            ctx.scale(camera.zoom, camera.zoom);
+            ctx.translate(-canvas.width/2, -canvas.height/2);
+            
+            ctx.translate(-camera.x, -camera.y);
+
+            // Líneas de la cuadrícula hexagonales o cuadradas. Usaremos cuadradas por rendimiento.
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            ctx.lineWidth = 2;
+            const gridSize = 100;
+
+            // Calcular rango visible
+            let startX = Math.floor(camera.x / gridSize) * gridSize - gridSize;
+            let endX = startX + (canvas.width / camera.zoom) + gridSize * 2;
+            let startY = Math.floor(camera.y / gridSize) * gridSize - gridSize;
+            let endY = startY + (canvas.height / camera.zoom) + gridSize * 2;
+
+            ctx.beginPath();
+            for (let x = startX; x <= endX; x += gridSize) {
+                ctx.moveTo(x, startY);
+                ctx.lineTo(x, endY);
+            }
+            for (let y = startY; y <= endY; y += gridSize) {
+                ctx.moveTo(startX, y);
+                ctx.lineTo(endX, y);
+            }
+            ctx.stroke();
+
+            // Dibujar límites del mundo
+            ctx.strokeStyle = '#ef4444'; // Borde rojo
+            ctx.lineWidth = 10;
+            ctx.strokeRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+            
+            // Halo brillante dentro del límite
+            ctx.shadowBlur = 50;
+            ctx.shadowColor = '#ef4444';
+            ctx.strokeRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+            ctx.shadowBlur = 0;
+
+            ctx.restore();
+        }
+
+        let lastTime = 0;
+        function loop(timestamp) {
+            if (!isPlaying) return;
+            
+            let deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            // 1. Lógica
+            if (!player.dead) {
+                // Convertir coordenadas de pantalla (mouse) a mundo para dirigir a la serpiente
+                let worldMouseX = (mouseX - canvas.width/2) / camera.zoom + canvas.width/2 + camera.x;
+                let worldMouseY = (mouseY - canvas.height/2) / camera.zoom + canvas.height/2 + camera.y;
+                player.update(worldMouseX, worldMouseY);
+            }
+
+            enemies.forEach(enemy => enemy.update(0, 0)); // bots calculan su propio target
+
+            // Mantener la cantidad de comida constante
+            if (foods.length < 500) {
+                spawnFood(10);
+            }
+
+            foods.forEach(f => f.update(timestamp));
+            particles.forEach(p => p.update());
+            particles = particles.filter(p => p.life > 0);
+
+            checkCollisions();
+            
+            // Limpiar enemigos muertos
+            enemies = enemies.filter(e => !e.dead);
+            
+            // Ocasionalmente spawnear bots si faltan
+            if (enemies.length < 15 && Math.random() < 0.01) {
+                spawnEnemy();
+            }
+
+            // Actualizar cámara y UI
+            updateCamera();
+            if(timestamp % 30 < 16) updateLeaderboard(); // Actualizar leaderboard aprox cada 30 frames
+            
+            // 2. Renderizado
+            drawBackground();
+
+            ctx.save();
+            // Aplicar cámara para el mundo
+            ctx.translate(canvas.width/2, canvas.height/2);
+            ctx.scale(camera.zoom, camera.zoom);
+            ctx.translate(-canvas.width/2, -canvas.height/2);
+            ctx.translate(-camera.x, -camera.y);
+
+            // Dibujar Comida
+            foods.forEach(f => f.draw(ctx));
+
+            // Dibujar Serpientes (Jugador y Bots)
+            // Para asegurar un buen efecto, dibujamos las muertas atrás (si tuviéramos cuerpos persistentes), 
+            // pero las removemos casi de inmediato.
+            enemies.forEach(enemy => enemy.draw(ctx));
+            if (!player.dead) {
+                player.draw(ctx);
+            }
+
+            // Dibujar Partículas
+            particles.forEach(p => p.draw(ctx));
+
+            ctx.restore();
+
+            gameLoopId = requestAnimationFrame(loop);
+        }
+
+        function initGame() {
+            // Reiniciar estado
+            foods = [];
+            enemies = [];
+            particles = [];
+            
+            // Crear jugador en el centro del mundo
+            player = new Snake(WORLD_SIZE/2, WORLD_SIZE/2, '#3b82f6', true); // Azul brillante
+            scoreDisplay.textContent = player.targetLength;
+
+            // Spawnear Comida inicial
+            spawnFood(600);
+
+            // Spawnear Enemigos
+            for(let i=0; i<15; i++) {
+                spawnEnemy();
+            }
+
+            // Posicionar Cámara inicial
+            camera.x = player.x - canvas.width / 2;
+            camera.y = player.y - canvas.height / 2;
+            camera.zoom = 1;
+
+            isPlaying = true;
+            lastTime = performance.now();
+            gameLoopId = requestAnimationFrame(loop);
+            
+            startScreen.classList.add('hidden');
+            document.getElementById('ui-layer').classList.remove('hidden');
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            cancelAnimationFrame(gameLoopId);
+            
+            // Mostrar UI de final
+            finalScore.textContent = Math.floor(player.targetLength);
+            finalScoreContainer.classList.remove('hidden');
+            startBtn.textContent = "Jugar de Nuevo";
+            
+            // Animación para mostrar el modal suavemente
+            startScreen.classList.remove('hidden');
+            document.getElementById('ui-layer').classList.add('hidden');
+        }
+
+        // Event listeners para empezar
+        startBtn.addEventListener('click', () => {
+            initGame();
+        });
+
+        // Dibujo estático inicial del fondo antes de jugar
+        drawBackground();
+        
+    </script>
+</body>
+</html>
